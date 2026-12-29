@@ -1,0 +1,231 @@
+rules_version = '2';
+
+service cloud.firestore {
+  match /databases/{database}/documents {
+    // Global default-deny safety net
+    match /{document=**} {
+      allow read, write: if false;
+    }
+
+    function incoming() {
+      return request.resource.data;
+    }
+
+    function existing() {
+      return resource.data;
+    }
+
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    function isEmailVerified() {
+      return isSignedIn() && request.auth.token.email_verified == true;
+    }
+
+    function isValidId(id) {
+      return id is string
+        && id.size() >= 1
+        && id.size() <= 128
+        && id.matches('^[a-zA-Z0-9_\\-]+$');
+    }
+
+    function isOwnerUser(userId) {
+      return isSignedIn() && request.auth.uid == userId;
+    }
+
+    function isAdmin() {
+      return isEmailVerified() && (
+        request.auth.token.email == 'henmakalalag@gmail.com'
+        || exists(/databases/$(database)/documents/admins/$(request.auth.uid))
+      );
+    }
+
+    function isValidTimestampOrMissing(data, field) {
+      return !(field in data) || data[field] is timestamp;
+    }
+
+    function isValidOptionalString(data, field, maxLen) {
+      return !(field in data) || (data[field] is string && data[field].size() <= maxLen);
+    }
+
+    function isValidUserAccount(data) {
+      return data.keys().hasAll([
+          'uid',
+          'email',
+          'displayName',
+          'commandsUsed',
+          'accessStatus',
+          'createdAt',
+          'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'uid',
+          'email',
+          'displayName',
+          'commandsUsed',
+          'accessStatus',
+          'createdAt',
+          'updatedAt',
+          'confirmedAt',
+          'confirmedBy'
+        ])
+        && isValidId(data.uid)
+        && data.email is string && data.email.size() >= 3 && data.email.size() <= 200
+        && data.displayName is string && data.displayName.size() <= 120
+        && data.commandsUsed is int && data.commandsUsed >= 0 && data.commandsUsed <= 1000000
+        && data.accessStatus in ['trial', 'pending', 'active', 'rejected']
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp
+        && isValidTimestampOrMissing(data, 'confirmedAt')
+        && isValidOptionalString(data, 'confirmedBy', 200);
+    }
+
+    function isValidPaymentRequest(data) {
+      return data.keys().hasAll([
+          'userId',
+          'userEmail',
+          'userName',
+          'amountIdr',
+          'method',
+          'senderName',
+          'senderRef',
+          'status',
+          'createdAt',
+          'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'userId',
+          'userEmail',
+          'userName',
+          'amountIdr',
+          'method',
+          'senderName',
+          'senderRef',
+          'note',
+          'status',
+          'adminNote',
+          'createdAt',
+          'updatedAt',
+          'reviewedAt',
+          'reviewedBy'
+        ])
+        && isValidId(data.userId)
+        && data.userEmail is string && data.userEmail.size() >= 3 && data.userEmail.size() <= 200
+        && data.userName is string && data.userName.size() <= 120
+        && data.amountIdr is int && data.amountIdr == 20000
+        && data.method in ['DANA', 'QRIS']
+        && data.senderName is string && data.senderName.size() >= 2 && data.senderName.size() <= 120
+        && data.senderRef is string && data.senderRef.size() >= 3 && data.senderRef.size() <= 120
+        && isValidOptionalString(data, 'note', 400)
+        && data.status in ['pending', 'confirmed', 'rejected']
+        && isValidOptionalString(data, 'adminNote', 300)
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp
+        && isValidTimestampOrMissing(data, 'reviewedAt')
+        && isValidOptionalString(data, 'reviewedBy', 200);
+    }
+
+    match /admins/{userId} {
+      allow get: if isSignedIn() && isValidId(userId) && (isOwnerUser(userId) || isAdmin());
+      allow list: if isAdmin();
+      allow create, update, delete: if false;
+    }
+
+    match /users/{userId} {
+      allow get: if isSignedIn() && isValidId(userId) && (isOwnerUser(userId) || isAdmin());
+      allow list: if isAdmin();
+
+      allow create: if isEmailVerified()
+        && isValidId(userId)
+        && isValidUserAccount(incoming())
+        && incoming().uid == request.auth.uid
+        && incoming().uid == userId
+        && incoming().email == request.auth.token.email
+        && incoming().commandsUsed == 0
+        && incoming().accessStatus == 'trial'
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time
+        && !('confirmedAt' in incoming())
+        && !('confirmedBy' in incoming());
+
+      allow update: if isEmailVerified()
+        && isValidId(userId)
+        && isValidUserAccount(incoming())
+        && incoming().uid == existing().uid
+        && incoming().email == existing().email
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && (
+          // Action 1 (Owner/Admin): Confirm or update user accessStatus
+          (
+            isAdmin()
+            && incoming().diff(existing()).affectedKeys().hasOnly(['accessStatus', 'confirmedAt', 'confirmedBy', 'updatedAt'])
+          )
+          // Action 2 (Customer): Increment trial command counter (+1 strictly, max 3 while not active)
+          || (
+            isOwnerUser(userId)
+            && incoming().diff(existing()).affectedKeys().hasOnly(['commandsUsed', 'updatedAt'])
+            && incoming().commandsUsed == existing().commandsUsed + 1
+            && (existing().accessStatus == 'active' || incoming().commandsUsed <= 3)
+          )
+          // Action 3 (Customer): Mark status pending when submitting payment notification
+          || (
+            isOwnerUser(userId)
+            && existing().accessStatus in ['trial', 'rejected']
+            && incoming().accessStatus == 'pending'
+            && incoming().diff(existing()).affectedKeys().hasOnly(['accessStatus', 'updatedAt'])
+          )
+          // Action 4 (Customer): Sync displayName only
+          || (
+            isOwnerUser(userId)
+            && incoming().diff(existing()).affectedKeys().hasOnly(['displayName', 'updatedAt'])
+          )
+        );
+
+      allow delete: if false;
+    }
+
+    match /paymentRequests/{requestId} {
+      allow get: if isSignedIn() && isValidId(requestId) && (isAdmin() || existing().userId == request.auth.uid);
+      allow list: if isSignedIn() && (isAdmin() || existing().userId == request.auth.uid);
+
+      allow create: if isEmailVerified()
+        && isValidId(requestId)
+        && isValidPaymentRequest(incoming())
+        && incoming().userId == request.auth.uid
+        && incoming().userEmail == request.auth.token.email
+        && incoming().status == 'pending'
+        && incoming().amountIdr == 20000
+        && !('adminNote' in incoming())
+        && !('reviewedAt' in incoming())
+        && !('reviewedBy' in incoming())
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time
+        && exists(/databases/$(database)/documents/users/$(request.auth.uid));
+
+      allow update: if isEmailVerified()
+        && isValidId(requestId)
+        && isValidPaymentRequest(incoming())
+        && isAdmin()
+        && existing().status in ['pending', 'rejected']
+        && incoming().userId == existing().userId
+        && incoming().userEmail == existing().userEmail
+        && incoming().amountIdr == existing().amountIdr
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && incoming().reviewedAt == request.time
+        && incoming().reviewedBy == request.auth.token.email
+        && incoming().status in ['confirmed', 'rejected']
+        && incoming().diff(existing()).affectedKeys().hasOnly([
+          'status',
+          'adminNote',
+          'reviewedAt',
+          'reviewedBy',
+          'updatedAt'
+        ]);
+
+      allow delete: if false;
+    }
+  }
+}

@@ -1,0 +1,176 @@
+{
+  "entities": {
+    "UserAccount": {
+      "title": "UserAccount",
+      "description": "Akun pelanggan HM Creatife Studio beserta kuota perintah percobaan (maksimal 3) dan status akses penuh setelah konfirmasi pembayaran Rp 20.000 oleh owner.",
+      "type": "object",
+      "properties": {
+        "uid": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$",
+          "description": "ID unik Firebase Auth pengguna."
+        },
+        "email": {
+          "type": "string",
+          "format": "email",
+          "minLength": 3,
+          "maxLength": 200,
+          "description": "Alamat email terverifikasi pengguna."
+        },
+        "displayName": {
+          "type": "string",
+          "minLength": 0,
+          "maxLength": 120,
+          "description": "Nama tampilan pengguna."
+        },
+        "commandsUsed": {
+          "type": "number",
+          "description": "Jumlah perintah aplikasi yang telah digunakan (batas 3 sebelum akses penuh)."
+        },
+        "accessStatus": {
+          "type": "string",
+          "enum": ["trial", "pending", "active", "rejected"],
+          "description": "Status lisensi pengguna."
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Waktu pembuatan akun (server timestamp)."
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Waktu pembaruan terakhir (server timestamp)."
+        },
+        "confirmedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Waktu konfirmasi pembayaran oleh owner (server timestamp)."
+        },
+        "confirmedBy": {
+          "type": "string",
+          "maxLength": 200,
+          "description": "Email owner yang mengonfirmasi akses penuh."
+        }
+      },
+      "required": ["uid", "email", "displayName", "commandsUsed", "accessStatus", "createdAt", "updatedAt"]
+    },
+    "PaymentRequest": {
+      "title": "PaymentRequest",
+      "description": "Notifikasi pembayaran Rp 20.000 melalui DANA 085248415160 atau QRIS TOKO SUMBER KARUNIA yang menunggu konfirmasi owner.",
+      "type": "object",
+      "properties": {
+        "userId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$",
+          "description": "UID pelanggan pengirim notifikasi pembayaran."
+        },
+        "userEmail": {
+          "type": "string",
+          "format": "email",
+          "minLength": 3,
+          "maxLength": 200,
+          "description": "Email pelanggan pengirim."
+        },
+        "userName": {
+          "type": "string",
+          "minLength": 0,
+          "maxLength": 120,
+          "description": "Nama akun pelanggan pengirim."
+        },
+        "amountIdr": {
+          "type": "number",
+          "description": "Nominal pembayaran dalam rupiah (wajib tepat 20000)."
+        },
+        "method": {
+          "type": "string",
+          "enum": ["DANA", "QRIS"],
+          "description": "Metode pembayaran yang digunakan pelanggan."
+        },
+        "senderName": {
+          "type": "string",
+          "minLength": 2,
+          "maxLength": 120,
+          "description": "Nama pengirim pada rekening DANA atau aplikasi QRIS."
+        },
+        "senderRef": {
+          "type": "string",
+          "minLength": 3,
+          "maxLength": 120,
+          "description": "Nomor DANA pengirim atau kode referensi transaksi."
+        },
+        "note": {
+          "type": "string",
+          "maxLength": 400,
+          "description": "Catatan tambahan opsional dari pelanggan."
+        },
+        "status": {
+          "type": "string",
+          "enum": ["pending", "confirmed", "rejected"],
+          "description": "Status verifikasi pembayaran oleh owner."
+        },
+        "adminNote": {
+          "type": "string",
+          "maxLength": 300,
+          "description": "Catatan verifikasi dari owner."
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Waktu pengiriman notifikasi pembayaran (server timestamp)."
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Waktu pembaruan terakhir (server timestamp)."
+        },
+        "reviewedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Waktu konfirmasi/penolakan oleh owner (server timestamp)."
+        },
+        "reviewedBy": {
+          "type": "string",
+          "maxLength": 200,
+          "description": "Email owner yang meninjau."
+        }
+      },
+      "required": ["userId", "userEmail", "userName", "amountIdr", "method", "senderName", "senderRef", "status", "createdAt", "updatedAt"]
+    },
+    "AdminRecord": {
+      "title": "AdminRecord",
+      "description": "Penanda akun owner/admin aplikasi yang berhak mengonfirmasi pembayaran.",
+      "type": "object",
+      "properties": {
+        "email": {
+          "type": "string",
+          "format": "email",
+          "maxLength": 200
+        },
+        "role": {
+          "type": "string",
+          "enum": ["owner", "admin"]
+        }
+      },
+      "required": ["email", "role"]
+    }
+  },
+  "firestore": {
+    "/users/{userId}": {
+      "schema": { "$ref": "#/entities/UserAccount" },
+      "description": "Profil lisensi pribadi pelanggan, kuota perintah (0..3), dan status akses penuh."
+    },
+    "/paymentRequests/{requestId}": {
+      "schema": { "$ref": "#/entities/PaymentRequest" },
+      "description": "Notifikasi pembayaran Rp 20.000 dari pelanggan untuk dikonfirmasi oleh owner."
+    },
+    "/admins/{userId}": {
+      "schema": { "$ref": "#/entities/AdminRecord" },
+      "description": "Dokumen peran owner/admin (read-only bagi pengguna; dikelola dari konsol)."
+    }
+  }
+}

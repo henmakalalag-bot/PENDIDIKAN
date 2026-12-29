@@ -1,0 +1,6 @@
+{
+  "name": "HM Creatife Studio",
+  "description": "Studio produksi video AI sinematik, editor otomatis bebas watermark, analisis tren media sosial, analitik performa, penjadwalan pintar, dan asisten penulisan skripsi serta jurnal ilmiah.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
